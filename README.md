@@ -1,19 +1,24 @@
 # codeowner-gen
 
 ## GitHub Actions users, read this!
-This action will pull the specified version of codeowner-gen and execute it against your codeowners.yaml file, outputting a CODEOWNERS file at the path you specify.  You can have the script commit back the change into the repo automatically.
+This action will pull the specified version of codeowner-gen and execute it against your `codeowners.yaml` file(s), outputting matching `CODEOWNERS` file(s). By default (`update-all: true`), it discovers and updates all known GitHub CODEOWNERS locations (`.github/codeowners.yaml`, `codeowners.yaml`, and `docs/codeowners.yaml`) and writes each `CODEOWNERS` file alongside its matching `codeowners.yaml`. You can have the script commit back the changes into the repo automatically.
 
 To use this tool in your repository, add this stanza to your github actions, changing the arguments as needed:
 ```yaml
       - name: Run codeowner-gen
         uses: PeterGrace/codeowner-gen@latest
         with:
-          config-file: <path-to-codeowners.yaml>
-          output-file: <path-to-expected-CODEOWNERS-file>
+          update-all: 'true'                ### optional (default: 'true')
+          config-files: |                   ### optional list of non-default codeowners.yaml files
+            packages/api/codeowners.yaml
+          config-file: <path-to-codeowners.yaml>      ### optional single config path
+          output-file: <path-to-expected-CODEOWNERS>  ### optional single output path
           commit: [true|false]  ### optional
           commit-message: 'your commit message'  ### optional
           version: [latest|0.4.2]  ### optional
 ```
+
+When `update-all` is `'false'` and no `config-file` or `config-files` are provided, only the highest-precedence location in GitHub's CODEOWNERS hierarchy (`.github/` -> root -> `docs/`) is updated.
 
 ## Background
 
@@ -42,7 +47,12 @@ The latest release version is available in the Releases area of GitHub, with Lin
 
 ## Usage
 
-`codeowner-gen` in a directory with a well-formatted codeowners.yaml will output a CODEOWNERS file. If you want to specify an alternate yaml, use `-i` option.
+Running `codeowner-gen` in a repository automatically discovers `codeowners.yaml` files in GitHub's standard CODEOWNERS locations (`.github/codeowners.yaml`, `codeowners.yaml`, `docs/codeowners.yaml`) and writes each `CODEOWNERS` file into the same directory as its matching `codeowners.yaml`.
+
+- By default (`--update-all=true`), all existing default locations are updated.
+- Pass `--update-all=false` to update only the highest-precedence location in GitHub's hierarchy (`.github/` -> root -> `docs/`).
+- Pass `--config-file <path>` (repeatable) to include additional non-default `codeowners.yaml` files alongside discovered defaults (or alone when combined with `--update-all=false`).
+- Pass an explicit positional input file (and optional `-o <output-file>`) to generate a specific file, e.g. `codeowner-gen custom/codeowners.yaml -o custom/CODEOWNERS`.
 
 ### Entries Format
 
