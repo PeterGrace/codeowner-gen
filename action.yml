@@ -1,26 +1,34 @@
 name: 'codeowner-gen'
-description: 'Generate a CODEOWNERS file from a YAML configuration using codeowner-gen'
+description: 'Generate CODEOWNERS file(s) from YAML configuration(s) using codeowner-gen'
 author: 'PeterGrace'
 
 inputs:
   config-file:
-    description: 'Path to the codeowners YAML configuration file'
+    description: 'Path to a codeowners YAML configuration file'
     required: false
-    default: 'codeowners.yaml'
+    default: ''
+  config-files:
+    description: 'List of non-default codeowners.yaml configuration files (newline, comma, or space separated)'
+    required: false
+    default: ''
   output-file:
-    description: 'Path where the CODEOWNERS file should be written'
+    description: 'Path where the CODEOWNERS file should be written (only applies when generating a single file)'
     required: false
-    default: 'CODEOWNERS'
+    default: ''
+  update-all:
+    description: 'Update all known default CODEOWNERS locations (.github/, root, docs/) in addition to any specified config files'
+    required: false
+    default: 'true'
   version:
     description: 'Version of codeowner-gen to use (e.g., "0.3.2" or "latest")'
     required: false
     default: 'latest'
   commit:
-    description: 'Automatically commit the generated CODEOWNERS file back to the branch'
+    description: 'Automatically commit the generated CODEOWNERS file(s) back to the branch'
     required: false
     default: 'false'
   commit-message:
-    description: 'Commit message to use when committing the generated file'
+    description: 'Commit message to use when committing the generated file(s)'
     required: false
     default: 'chore: regenerate CODEOWNERS file'
 
@@ -68,19 +76,89 @@ runs:
         chmod +x /usr/local/bin/codeowner-gen
 
     - name: Run codeowner-gen
+      id: generate
       shell: bash
-      run: codeowner-gen "${{ inputs.config-file }}" -o "${{ inputs.output-file }}"
+      env:
+        INPUT_CONFIG_FILE: ${{ inputs.config-file }}
+        INPUT_CONFIG_FILES: ${{ inputs.config-files }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_UPDATE_ALL: ${{ inputs.update-all }}
+      run: |
+        set -euo pipefail
+        update_all="$(printf '%s' "$INPUT_UPDATE_ALL" | tr '[:upper:]' '[:lower:]')"
+        case "$update_all" in
+          true|false)
+            ;;
+          "")
+            update_all="true"
+            ;;
+          *)
+            echo "::error::Invalid value for update-all: '$INPUT_UPDATE_ALL' (expected 'true' or 'false')" >&2
+            exit 1
+            ;;
+        esac
+
+        if [ -n "$INPUT_CONFIG_FILE" ] && [ -n "$INPUT_OUTPUT_FILE" ] && [ -z "$INPUT_CONFIG_FILES" ]; then
+          codeowner-gen "$INPUT_CONFIG_FILE" -o "$INPUT_OUTPUT_FILE"
+          generated_files="$INPUT_OUTPUT_FILE"
+        else
+          args=("--print-outputs" "--update-all=${update_all}")
+
+          if [ -n "$INPUT_CONFIG_FILE" ]; then
+            args+=("--config-file" "$INPUT_CONFIG_FILE")
+          fi
+
+          if [ -n "$INPUT_CONFIG_FILES" ]; then
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              [ -z "$line" ] && continue
+              if [[ "$line" == *","* ]]; then
+                IFS=',' read -ra parts <<< "$line"
+                for part in "${parts[@]}"; do
+                  part="${part#"${part%%[![:space:]]*}"}"
+                  part="${part%"${part##*[![:space:]]}"}"
+                  [ -n "$part" ] && args+=("--config-file" "$part")
+                done
+              elif [ -f "$line" ]; then
+                args+=("--config-file" "$line")
+              else
+                for part in $line; do
+                  [ -n "$part" ] && args+=("--config-file" "$part")
+                done
+              fi
+            done <<< "$INPUT_CONFIG_FILES"
+          fi
+
+          if [ -n "$INPUT_OUTPUT_FILE" ]; then
+            args+=("-o" "$INPUT_OUTPUT_FILE")
+          fi
+
+          generated_files="$(codeowner-gen "${args[@]}")"
+          generated_files="$(printf '%s\n' "$generated_files" | tr -d '\r')"
+        fi
+
+        {
+          echo "files<<__CODEOWNER_GEN_EOF__"
+          printf '%s\n' "$generated_files"
+          echo "__CODEOWNER_GEN_EOF__"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Commit CODEOWNERS
       if: inputs.commit == 'true'
       shell: bash
+      env:
+        GENERATED_FILES: ${{ steps.generate.outputs.files }}
+        INPUT_COMMIT_MESSAGE: ${{ inputs.commit-message }}
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        git add "${{ inputs.output-file }}"
+        while IFS= read -r file; do
+          [ -n "$file" ] && git add "$file"
+        done <<< "$GENERATED_FILES"
         if git diff --staged --quiet; then
           echo "No changes to CODEOWNERS file, skipping commit."
         else
-          git commit -m "${{ inputs.commit-message }}"
+          git commit -m "$INPUT_COMMIT_MESSAGE"
           git push
         fi
